@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Passport &amp; Visa Photo Resizer + Checker (free preview)</title>
+<meta name="description" content="Resize and check a passport, visa or government-portal photo in your browser. Your photo never leaves your device.">
+<style>
+ :root{--ink:#1c2430;--mut:#5b6678;--line:#d9dee7;--ok:#16794c;--warn:#a15c00;--bad:#b3261e;--brand:#1f4fd8}
+ *{box-sizing:border-box} body{margin:0;font:16px/1.5 system-ui,Segoe UI,Roboto,sans-serif;color:var(--ink);background:#f6f7fa}
+ main{max-width:960px;margin:0 auto;padding:20px 16px 48px} h1{font-size:1.5rem;margin:.2em 0}
+ .sub{color:var(--mut);margin:0 0 16px} .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px} @media(max-width:760px){.grid{grid-template-columns:1fr}}
+ .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px}
+ label{display:block;font-weight:600;margin:10px 0 4px;font-size:.9rem} select,input[type=number],input[type=file]{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+ input[type=range]{width:100%} .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+ canvas{max-width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 0 0/16px 16px;display:block;margin:0 auto}
+ button,a.btn{display:inline-block;border:0;border-radius:10px;padding:11px 16px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;text-align:center}
+ .primary{background:var(--brand);color:#fff} .ghost{background:#eef1f7;color:var(--ink)} button:disabled,a.disabled{opacity:.5;cursor:not-allowed;pointer-events:none}
+ ul.checks{list-style:none;margin:8px 0;padding:0} .checks li{padding:7px 10px;border-radius:8px;margin:5px 0;font-size:.93rem}
+ .pass{background:#e7f5ee;color:var(--ok)} .warn{background:#fff3e0;color:var(--warn)} .fail{background:#fdecea;color:var(--bad)} .info{background:#eef1f7;color:var(--mut)}
+ .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px} small,.note{color:var(--mut);font-size:.85rem} footer{margin-top:22px}
+</style>
+</head>
+<body>
+<main>
+ <h1>Passport / Visa Photo Resizer &amp; Checker</h1>
+ <p class="sub">Crop to the exact size, check background, sharpness and file size. Runs 100% in your browser: your photo is never uploaded.</p>
+ <div class="grid">
+  <section class="card">
+   <label for="file">1. Choose your photo</label>
+   <input id="file" type="file" accept="image/*">
+   <label for="preset">2. Photo type</label>
+   <select id="preset"></select>
+   <div class="row" id="customRow" hidden>
+    <div><label for="cw">Width (mm)</label><input id="cw" type="number" min="10" max="200" step="0.1" value="35"></div>
+    <div><label for="ch">Height (mm)</label><input id="ch" type="number" min="10" max="200" step="0.1" value="45"></div>
+   </div>
+   <div class="row">
+    <div><label for="dpi">DPI</label><input id="dpi" type="number" min="72" max="1200" step="1" value="300"></div>
+    <div><label for="maxkb">Max file size (KB, 0 = none)</label><input id="maxkb" type="number" min="0" step="1" value="0"></div>
+   </div>
+   <label for="zoom">3. Zoom</label><input id="zoom" type="range" min="1" max="3" step="0.01" value="1">
+   <label for="px">Move left / right</label><input id="px" type="range" min="-1" max="1" step="0.01" value="0">
+   <label for="py">Move up / down</label><input id="py" type="range" min="-1" max="1" step="0.01" value="0">
+   <p class="note" id="presetNote"></p>
+  </section>
+  <section class="card">
+   <canvas id="view" width="413" height="531" aria-label="Photo preview"></canvas>
+   <p class="note" id="sizeInfo" style="text-align:center"></p>
+   <ul class="checks" id="checks" aria-live="polite"></ul>
+   <div class="actions">
+    <button class="ghost" id="dlFree" disabled>Download small watermarked preview (free)</button>
+    <a class="btn primary disabled" id="buy" href="#" rel="noopener">Unlock print-ready HD download: ₹9</a>
+    <button class="primary" id="dlHd" hidden disabled>Download print-ready JPEG</button>
+   </div>
+   <div id="codeRow" style="margin-top:10px"><label for="payid">Already paid? Paste the payment ID from your Razorpay receipt (starts with pay_)</label><div class="row"><input id="payid" type="text" placeholder="pay_XXXXXXXXXXXXXX" autocomplete="off"><button class="ghost" id="payBtn" type="button">Unlock</button></div><p class="note" id="payErr"></p></div>
+   <p class="note" id="payNote">Print-ready = full resolution, no watermark, DPI written into the file, fitted under your KB limit.</p>
+  </section>
+ </div>
+ <footer class="note">
+  These checks are automatic guides, not an approval. Portals and embassies change rules, so always confirm the size, background and file limits on the official upload page. Face position and expression are <b>not</b> checked here.
+  Not affiliated with any government. Made by Next SkillUp.
+ </footer>
+</main>
+<script src="config.js" onerror="window.PV_CONFIG=window.PV_CONFIG||{payLink:''}"></script>
+<script src="core.js"></script>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var cfg = window.PV_CONFIG || { payLink: "" };
+  var img = null, unlocked = false;
+
+  function safeGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function safeSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  // unlock: Razorpay Payment Link callback_url should be this page; Razorpay appends the paid params.
+  var un = PV.parseUnlock(location.search);
+  if (un) { safeSet("pv_unlock", un.paymentId); try { history.replaceState(null, "", location.pathname); } catch (e) {} }
+  unlocked = !!safeGet("pv_unlock");
+  $("payBtn").onclick = function () {
+    var v = $("payid").value.trim();
+    if (PV.validPaymentId(v)) { safeSet("pv_unlock", v); unlocked = true; $("payErr").textContent = ""; setBuy(); }
+    else $("payErr").textContent = "That does not look like a payment ID. It starts with pay_ and is on your Razorpay receipt email.";
+  };
+
+  var sel = $("preset");
+  Object.keys(PV.PRESETS).forEach(function (k) { var o = document.createElement("option"); o.value = k; o.textContent = PV.PRESETS[k].label; sel.appendChild(o); });
+  sel.value = "in_passport";
+
+  function spec() {
+    var p = PV.PRESETS[sel.value], custom = sel.value === "custom";
+    var w = custom ? parseFloat($("cw").value) : p.wMm, h = custom ? parseFloat($("ch").value) : p.hMm;
+    var dpi = Math.max(72, parseInt($("dpi").value, 10) || 300);
+    return { p: p, wMm: w, hMm: h, dpi: dpi, t: PV.targetPx(w, h, dpi), maxKB: Math.max(0, parseInt($("maxkb").value, 10) || 0) };
+  }
+  function applyPreset() {
+    var p = PV.PRESETS[sel.value];
+    $("customRow").hidden = sel.value !== "custom";
+    $("dpi").value = p.dpi; $("maxkb").value = p.maxKB;
+    $("presetNote").textContent = p.note + " Always confirm on the official portal.";
+    draw();
+  }
+
+  function renderTo(canvas, w, h, s) {
+    canvas.width = w; canvas.height = h;
+    var c = canvas.getContext("2d", { willReadFrequently: true });
+    c.fillStyle = "#fff"; c.fillRect(0, 0, w, h);
+    if (!img) return null;
+    var r = PV.coverRect(img.naturalWidth, img.naturalHeight, w, h, parseFloat($("zoom").value), parseFloat($("px").value), parseFloat($("py").value));
+    c.imageSmoothingQuality = "high";
+    c.drawImage(img, r.x, r.y, r.w, r.h, 0, 0, w, h);
+    return r;
+  }
+
+  function li(cls, text) { var e = document.createElement("li"); e.className = cls; e.textContent = text; return e; }
+
+  function draw() {
+    var s = spec(), v = $("view"), list = $("checks"); list.innerHTML = "";
+    if (!(s.t.w > 0 && s.t.h > 0) || s.t.w > 8000 || s.t.h > 8000) { list.appendChild(li("fail", "Enter a valid size.")); return; }
+    var prevW = Math.min(s.t.w, 420), prevH = Math.round(prevW * s.t.h / s.t.w);
+    var rect = renderTo(v, prevW, prevH, s);
+    $("sizeInfo").textContent = "Output: " + s.t.w + " x " + s.t.h + " px at " + s.dpi + " DPI (" + s.wMm + " x " + s.hMm + " mm)";
+    $("dlFree").disabled = !img; setBuy();
+    if (!img) { list.appendChild(li("info", "Choose a photo to start. Checks appear here.")); return; }
+    var data = v.getContext("2d").getImageData(0, 0, prevW, prevH);
+    var bg = PV.backgroundCheck(data), sh = PV.sharpness(data), br = PV.centreBrightness(data), rs = PV.resolutionCheck(img.naturalWidth, img.naturalHeight, rect, s.t.w, s.t.h);
+    list.appendChild(li(bg.pass ? "pass" : bg.warn ? "warn" : "fail", bg.pass ? "Background looks plain white." : bg.warn ? "Background is nearly white. Many portals need pure white: retake in front of a white wall." : "Background is not white (" + Math.round(bg.whiteRatio * 100) + "% of the edge is white). Retake against a plain white wall."));
+    list.appendChild(li(sh.pass ? "pass" : "warn", sh.pass ? "Looks sharp enough." : "May be blurry. Use a steadier, better-lit photo."));
+    list.appendChild(li(br.pass ? "pass" : "warn", br.pass ? "Lighting looks even." : br.mean < 70 ? "Too dark. Face a window or use more light." : "Too bright / washed out."));
+    list.appendChild(li(rs.pass ? "pass" : rs.warn ? "warn" : "fail", rs.pass ? "Enough pixels for " + s.t.w + "x" + s.t.h + "." : "Your photo has too few pixels in this crop (" + rs.sourcePxInCrop + ") for " + s.t.w + "x" + s.t.h + ". Use the original, un-compressed photo or reduce zoom."));
+    list.appendChild(li("info", "Face size, centring and expression are not checked. Confirm against the official guide."));
+    if (window.FaceDetector) {
+      try { new FaceDetector({ fastMode: true }).detect(v).then(function (f) {
+        list.appendChild(li(f.length === 1 ? "pass" : "warn", f.length === 1 ? "One face detected." : f.length + " faces detected: use a photo with exactly one person."));
+      }).catch(function () {}); } catch (e) {}
+    }
+  }
+
+  function setBuy() {
+    var b = $("buy"), hd = $("dlHd");
+    if (unlocked) { b.hidden = true; $("codeRow").hidden = true; hd.hidden = false; hd.disabled = !img; $("payNote").textContent = "Unlocked on this device. Thank you."; return; }
+    b.hidden = false; hd.hidden = true;
+    if (cfg.payLink) { b.href = cfg.payLink; b.classList.toggle("disabled", !img); }
+    else { b.classList.add("disabled"); b.textContent = "HD checkout not set up yet"; }
+  }
+
+  function toBlob(canvas, q) { return new Promise(function (res) { canvas.toBlob(res, "image/jpeg", q); }); }
+  function download(blob, name) { var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+
+  $("dlFree").onclick = async function () {
+    var s = spec(), w = Math.min(s.t.w, 300), h = Math.round(w * s.t.h / s.t.w), c = document.createElement("canvas");
+    renderTo(c, w, h, s); var x = c.getContext("2d");
+    x.save(); x.translate(w / 2, h / 2); x.rotate(-Math.PI / 6); x.font = "bold " + Math.round(w / 6) + "px sans-serif"; x.textAlign = "center";
+    x.fillStyle = "rgba(200,0,0,.35)"; x.fillText("PREVIEW", 0, 0); x.restore();
+    download(await toBlob(c, 0.8), "photo-preview.jpg");
+  };
+
+  $("dlHd").onclick = async function () {
+    if (!img || !unlocked) return;
+    var s = spec(), c = document.createElement("canvas"); renderTo(c, s.t.w, s.t.h, s);
+    var sizes = {}, qs = [];
+    // encode once per candidate quality (async), then choose using the pure search
+    var cand = []; for (var q = 0.95; q >= 0.3; q -= 0.05) cand.push(Math.round(q * 100) / 100);
+    for (var i = 0; i < cand.length; i++) { var bl = await toBlob(c, cand[i]); sizes[cand[i]] = bl; if (!s.maxKB || bl.size <= s.maxKB * 1024) break; }
+    var chosen = sizes[cand.filter(function (k) { return sizes[k]; }).pop()];
+    var fits = !s.maxKB || chosen.size <= s.maxKB * 1024;
+    var bytes = PV.setJpegDpi(new Uint8Array(await chosen.arrayBuffer()), s.dpi);
+    var out = new Blob([bytes], { type: "image/jpeg" }), sc = PV.sizeCheck(out.size, s.p.minKB, s.maxKB);
+    download(out, "photo-" + s.t.w + "x" + s.t.h + "-" + s.dpi + "dpi.jpg");
+    var l = $("checks"); l.appendChild(li(sc.pass && fits ? "pass" : "fail", "Downloaded " + Math.round(out.size / 1024) + " KB, " + s.t.w + "x" + s.t.h + " px, " + s.dpi + " DPI." + (fits ? "" : " Could not get under " + s.maxKB + " KB at this size: lower the DPI.")));
+  };
+
+  $("file").onchange = function (e) {
+    var f = e.target.files && e.target.files[0]; if (!f) return;
+    if (!/^image\//.test(f.type)) { img = null; draw(); $("checks").appendChild(li("fail", "That is not an image file.")); return; }
+    var url = URL.createObjectURL(f), im = new Image();
+    im.onload = function () { img = im; URL.revokeObjectURL(url); $("zoom").value = 1; $("px").value = 0; $("py").value = 0; draw(); };
+    im.onerror = function () { img = null; draw(); $("checks").appendChild(li("fail", "Could not read this image. Try JPG or PNG.")); };
+    im.src = url;
+  };
+  ["zoom", "px", "py", "dpi", "maxkb", "cw", "ch"].forEach(function (id) { $(id).oninput = draw; });
+  sel.onchange = applyPreset; applyPreset();
+})();
+</script>
+</body>
+</html>
